@@ -372,8 +372,12 @@ class MeshAffine:
     """
 
     def __init__(self, img_res):
-        self.img_res = img_res
-        self.image_size = np.array([img_res, img_res])
+        # self.img_res = img_res
+        # self.image_size = np.array([img_res, img_res])
+        if isinstance(img_res, (list, tuple, np.ndarray)):
+            self.image_size = np.array(img_res)
+        else:
+            self.image_size = np.array([img_res, img_res])
 
     def __call__(self, results):
         c = results['center']
@@ -392,7 +396,7 @@ class MeshAffine:
 
             img = cv2.warpAffine(
                 img,
-                trans, (int(self.image_size[0]), int(self.image_size[1])),
+                trans, (int(self.image_size[1]), int(self.image_size[0])),#first width second height
                 flags=cv2.INTER_LINEAR)
             results['img'] = img
 
@@ -549,9 +553,13 @@ def trans2d_perspective(uv, M):
 
 class MeshPerspectiveTransform(object):
 
-    def __init__(self, img_res):
-        self.img_res = img_res
-        self.image_size = np.array([img_res, img_res])
+    def __init__(self, img_res):#img_res should be (H,W)
+        # self.img_res = img_res
+        # self.image_size = np.array([img_res, img_res])
+        if isinstance(img_res, (list, tuple, np.ndarray)):
+            self.image_size = np.array(img_res)
+        else:
+            self.image_size = np.array([img_res, img_res])
 
 
     def __call__(self, results):
@@ -562,8 +570,8 @@ class MeshPerspectiveTransform(object):
 
         img = results['img']
 
-        new_K, trans_matrix_2d, trans_matrix_3d = get_2d3d_perspective_transform(K, c, s, r, self.image_size[0])
-        warp_img = cv2.warpPerspective(img, trans_matrix_2d, (self.image_size[0], self.image_size[1]))
+        new_K, trans_matrix_2d, trans_matrix_3d = get_2d3d_perspective_transform(K, c, s, r, self.image_size)
+        warp_img = cv2.warpPerspective(img, trans_matrix_2d, (self.image_size[1], self.image_size[0]))#Width Height
 
         uv = results['keypoints2d']
         xyz = results['keypoints3d']

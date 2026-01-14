@@ -34,8 +34,21 @@ class HandMeshEvalDataset(Dataset):
 
     def read_info(self, img_path):
         info_path = img_path.replace('.jpg', '.json')
-        with open(info_path) as f:
-            info = json.load(f)
+        
+        try:
+            with open(info_path, 'r') as f:
+                info = json.load(f)
+        except json.JSONDecodeError as e:
+            print("\n" + "="*30)
+            print(f"[严重错误] 发现损坏的 JSON 文件！")
+            print(f"损坏文件路径: {info_path}")
+            print(f"对应图片路径: {img_path}")
+            print(f"错误详情: {e}")
+            print("="*30 + "\n")
+            # 抛出异常终止程序，或者返回 None 跳过（见下文）
+            raise e
+        # with open(info_path) as f:
+        #     info = json.load(f)
         return info
     
     def __getitem__(self, index):
@@ -64,6 +77,7 @@ class HandMeshEvalDataset(Dataset):
             max_coord = points.max(axis=0)
             center = (max_coord + min_coord)/2
             scale = max_coord - min_coord
+            #print(center, scale)
         else:
             bbox = data_dict['bbox']
             x1, y1, x2, y2 = bbox[:4]

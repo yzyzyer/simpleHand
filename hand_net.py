@@ -32,6 +32,7 @@ class HandNet(nn.Module):
             self.is_hiera = False
             
         self.avg_pool = nn.AvgPool2d((7, 7), 1)            
+        #self.avg_pool = nn.AdaptiveAvgPool2d((1,1))
 
         uv_cfg = model_cfg['UV_HEAD']
         depth_cfg = model_cfg['DEPTH_HEAD']
@@ -65,7 +66,7 @@ class HandNet(nn.Module):
         else:
             features = self.backbone.forward_features(image)
         
-        global_feature = self.avg_pool(features).squeeze(-1).squeeze(-1)
+        global_feature = self.avg_pool(features).mean([-2, -1])
         uv = self.keypoints_2d_head(global_feature)     
         # depth = self.depth_head(global_feature)
         

@@ -11,6 +11,8 @@ from cfg import _CONFIG
 from torch.utils.data import Dataset, DataLoader, RandomSampler
 from transforms import GetRandomScaleRotation, MeshAffine, RandomHorizontalFlip, \
             get_points_center_scale, RandomChannelNoise, BBoxCenterJitter, MeshPerspectiveTransform
+import matplotlib.pyplot as plt
+from mpl_toolkits.mplot3d import Axes3D
 
 
 DATA_CFG = _CONFIG["DATA"]
@@ -83,13 +85,19 @@ class HandDataset(Dataset):
         coord_valid = coord_valid[:, 0] * coord_valid[:, 1]
 
         valid_points = [keypoints2d[i] for i in range(len(keypoints2d)) if coord_valid[i]==1]
-        
-        points = np.array(valid_points)
-        min_coord = points.min(axis=0)
-        max_coord = points.max(axis=0)
-        center = (max_coord + min_coord)/2
-        scale = max_coord - min_coord
-                
+        if len(valid_points) == 0:
+            # 无效样本: 返回None,在collate_fn中过滤
+            # 或者跳过该样本,尝试下一个
+            print(f"[警告] 跳过无效样本: {data_info['image_path']} (无有效关键点)")
+            # 递归尝试下一个样本
+            return self.__getitem__((index + 1) % len(self.all_info))
+        else:
+            points = np.array(valid_points)
+            min_coord = points.min(axis=0)
+            max_coord = points.max(axis=0)
+            center = (max_coord + min_coord)/2
+            scale = max_coord - min_coord
+             
         results = {
             "img": img,
             "keypoints2d": keypoints2d,
@@ -105,14 +113,14 @@ class HandDataset(Dataset):
         results = self.bbox_center_jitter(results)
         results = self.get_random_scale_rotation(results)
         # results = self.mesh_affine(results)
-        results = self.mesh_perspective_trans(results)
+        # results = self.mesh_perspective_trans(results)
 
         # 2. 3D KP Root Relative
         root_point = results['keypoints3d'][self.root_index].copy()
         results['keypoints3d'] = results['keypoints3d'] - root_point[None, :]
         results['vertices'] = results['vertices'] - root_point[None, :]
         
-        hand_img_len = IMAGE_SHAPE[0]
+        hand_img_len = max(IMAGE_SHAPE[0], IMAGE_SHAPE[1])
         root_depth = root_point[2]
 
         hand_world_len = 0.2
@@ -136,6 +144,7 @@ class HandDataset(Dataset):
 
         xyz = results["keypoints3d"]
         if NORMALIZE_3D_GT:
+            # 使用手腕(0)到中指根部(9)的距离作为归一化因子
             joints_bone_len = np.sqrt(((xyz[0:1] - xyz[9:10])**2).sum(axis=-1, keepdims=True) + 1e-8)
             xyz = xyz  / joints_bone_len
         
@@ -172,3 +181,67 @@ def build_train_loader(batch_size):
 #     from IPython import embed 
 #     embed()
 #     exit()
+def project_3d_to_2d(keypoints3d, K):
+    """
+    使用相机内参矩阵将3D关键点投影到2D空间。
+    
+    参数:
+    - keypoints3d: 形状为(N, 3)的numpy数组，表示N个3D关键点。
+    - K: 相机内参矩阵，形状为(3, 3)。
+    
+    返回:
+    - 形状为(N, 2)的numpy数组，表示投影后的2D关键点。
+    """
+    projections = (K @ keypoints3d.T).T
+    projections[:, :2] /= projections[:, 2:]
+    return projections[:, :2]
+
+def visualize_sample(data,output_path):
+    """
+    可视化单个样本的数据，包括原始图像、2D关键点和3D关键点。
+    :param data: 单个样本的数据字典，包含'img', 'uv', 'xyz'
+    """
+    img = np.transpose(data['img'], (1, 2, 0))  # 将通道维度移到最后
+    uv = data['uv']
+    xyz = data['xyz']
+    vertices = data['vertices']
+
+    fig = plt.figure(figsize=(20, 5))
+    
+    # 绘制原始图像及2D关键点
+    ax1 = fig.add_subplot(121)
+    ax1.imshow(img)
+    if uv is not None:
+        ax1.scatter(uv[:, 0] * img.shape[1], uv[:, 1] * img.shape[0], s=10, c='r')
+    ax1.set_title('Image with 2D Keypoints')
+
+    # 绘制3D关键点
+    ax2 = fig.add_subplot(122, projection='3d')
+    if xyz is not None:
+        ax2.scatter(xyz[:, 0], xyz[:, 1], xyz[:, 2])
+        for i in range(len(xyz)):
+            ax2.text(xyz[i, 0], xyz[i, 1], xyz[i, 2], str(i), color="b")
+    if vertices is not None:
+        ax2.scatter(vertices[:, 0], vertices[:, 1], vertices[:, 2], s=1)
+    ax2.set_xlabel('X Label')
+    ax2.set_ylabel('Y Label')
+    ax2.set_zlabel('Z Label')
+    ax2.set_title('3D Keypoints')
+    
+    plt.savefig(output_path)
+    plt.close()
+if __name__ == "__main__":
+    count = 0
+    output_dir = "./visualizations"
+    if not os.path.exists(output_dir):
+        os.makedirs(output_dir)
+    train_loader = build_train_loader(_CONFIG['TRAIN']['DATALOADER']['MINIBATCH_SIZE_PER_DEVICE'])
+    for i, batch in enumerate(train_loader):
+        for j in range(batch['img'].shape[0]):
+            sample = {
+                'img': batch['img'][j].numpy(),
+                'uv': batch['uv'][j].numpy(),
+                'xyz': batch['xyz'][j].numpy(),
+                'vertices': batch['vertices'][j].numpy()
+            }
+            visualize_sample(sample, os.path.join(output_dir, f"sample_{i}_{j}.png"))

@@ -37,9 +37,12 @@ _CONFIG = dict(
 
     ),
     DATA=dict(
-        IMAGE_SHAPE=[224, 224, 3],
-        DATASET_DIR='/data/FreiHAND/training/rgb/',
-        JSON_DIR='dataset/train.json',
+        # IMAGE_SHAPE=[224, 224, 3],
+        # DATASET_DIR='./dataset/training/rgb/',
+        # JSON_DIR='dataset/train.json',
+        IMAGE_SHAPE=[480, 640, 3],
+        DATASET_DIR='./dexycb_processed/',
+        JSON_DIR='./train.json',
         NORMALIZE_3D_GT=False,
         ROOT_INDEX=9,        
         AUG=dict(
@@ -63,7 +66,7 @@ _CONFIG = dict(
     ),
     TRAIN=dict(
         DATALOADER=dict(
-            MINIBATCH_SIZE_PER_DIVICE=32,
+            MINIBATCH_SIZE_PER_DEVICE=16,
             MINIBATCH_PER_EPOCH=256,
             NAME="train"
         ),
@@ -84,12 +87,16 @@ _CONFIG = dict(
     ),
     VAL=dict(
         BMK=dict(
-            name="FreiHand",
-			json_dir='dataset/eval.json',
-            eval_dir="/data/FreiHAND/evaluation/rgb/",
+            # name="FreiHand",
+			# json_dir='dataset/eval.json',
+            # eval_dir="./dataset/evaluation/rgb/",
+            name="dex-ycb",
+            json_dir='./eval.json',
+            eval_dir="./dexycb_processed/",
             scale_enlarge=1.25,
             ),
-        IMAGE_SHAPE=(224, 224),
+        # IMAGE_SHAPE=(224, 224),
+        IMAGE_SHAPE=(480, 640),
         BATCH_SIZE=64,
         ROOT_INDEX=0,
     ),

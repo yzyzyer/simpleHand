@@ -279,12 +279,35 @@ def main(epoch, tta=False, postfix=""):
     f_score, f_score_aligned = list(), list()
     f_threshs = [0.005, 0.015]
     shape_is_mano = None
+
+    valid_sample_cnt = 0
+
     for idx in range(len(xyz_gt_list)):
+        ROOT_INDEX = _CONFIG['DATA'].get('ROOT_INDEX', 0)
+
         xyz, verts = xyz_gt_list[idx], verts_gt_list[idx]
         xyz, verts = [np.array(x) for x in [xyz, verts]]
 
         xyz_pred, verts_pred = xyz_pred_list[idx], verts_pred_list[idx]
         xyz_pred, verts_pred = [np.array(x) for x in [xyz_pred, verts_pred]]
+
+        if not np.isfinite(xyz).all():
+            print(f"Skip invalid sample {idx}!")
+            continue
+        if not np.isfinite(xyz_pred).all():
+            print(f"Skip invalid predicted sample {idx}!")
+            continue
+        valid_sample_cnt += 1
+        
+        root_gt = xyz[ROOT_INDEX:ROOT_INDEX+1, :]     # shape (1, 3)
+        root_pred = xyz_pred[ROOT_INDEX:ROOT_INDEX+1, :] # shape (1, 3)
+
+        # 2. 将所有点减去根节点坐标 (利用广播机制)
+        xyz = xyz - root_gt
+        verts = verts - root_gt  # 顶点也相对于骨骼根节点对齐
+        
+        xyz_pred = xyz_pred - root_pred
+        verts_pred = verts_pred - root_pred
 
         # Not aligned errors
         eval_xyz.feed(

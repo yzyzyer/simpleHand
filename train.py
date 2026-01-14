@@ -52,8 +52,8 @@ class Trainer:
         global_world_size = 1 * ngpus_per_node
 
         self.args.world_size = global_world_size
-        self.args.gpu = int(os.environ['LOCAL_RANK'])
-        self.args.local_rank = int(os.environ['LOCAL_RANK'])
+        self.args.gpu = int(os.environ.get('LOCAL_RANK', 0))
+        self.args.local_rank = int(os.environ.get('LOCAL_RANK', 0))
         self.args.rank = self.args.local_rank
         
         self.rank = self.args.rank
@@ -67,6 +67,7 @@ class Trainer:
         torch.cuda.manual_seed_all(seed) 
 
     def train(self):
+        print("🚀 Starting training loop...")
         self.before_train()
         try:
             self.train_in_epoch()
@@ -129,7 +130,7 @@ class Trainer:
             model = torch.nn.parallel.DistributedDataParallel(model, device_ids=[args.local_rank],
                                                             broadcast_buffers=True, find_unused_parameters=True)
 
-        self.train_loader = build_train_loader(self.cfg["TRAIN"]["DATALOADER"]["MINIBATCH_SIZE_PER_DIVICE"])
+        self.train_loader = build_train_loader(self.cfg["TRAIN"]["DATALOADER"]["MINIBATCH_SIZE_PER_DEVICE"])
         self.max_iter = self.cfg["TRAIN"]["DATALOADER"]["MINIBATCH_PER_EPOCH"]
         
         self.gpu_monitor = GPUMemoryMonitor()
@@ -172,7 +173,7 @@ class Trainer:
 
 
     def before_epoch(self):
-        self.train_loader = build_train_loader(self.cfg["TRAIN"]["DATALOADER"]["MINIBATCH_SIZE_PER_DIVICE"])
+        self.train_loader = build_train_loader(self.cfg["TRAIN"]["DATALOADER"]["MINIBATCH_SIZE_PER_DEVICE"])
         self.model.train()
 
     def after_epoch(self):
@@ -211,8 +212,30 @@ class Trainer:
             losses = self.model(image, batch_data)
             loss = losses['total_loss']
         self.grad_scaler.scale(loss).backward()
+        
+        # 梯度监控: 检查nan或inf
+        has_nan_inf = False
         if self.cfg['TRAIN'].get("CLIP_GRAD", None) is not None:
             self.grad_scaler.unscale_(self.optimizer)
+            
+            # 检查梯度是否有nan或inf
+            for name, param in self.model.named_parameters():
+                if param.grad is not None:
+                    if torch.isnan(param.grad).any() or torch.isinf(param.grad).any():
+                        has_nan_inf = True
+                        if self.rank == 0:
+                            logger.warning(f"检测到异常梯度! 参数: {name}, nan: {torch.isnan(param.grad).any()}, inf: {torch.isinf(param.grad).any()}")
+                        break
+            
+            if has_nan_inf:
+                # 跳过这个batch,不更新参数
+                if self.rank == 0:
+                    logger.warning(f"epoch {self.epoch}, iter {self.iter}: 跳过异常batch")
+                self.optimizer.zero_grad()
+                # 必须调用update()来重置GradScaler的状态，否则下次unscale_会报错
+                self.grad_scaler.update()
+                return
+            
             grad_norm = torch.nn.utils.clip_grad_norm_(self.model.parameters(), self.cfg['TRAIN']['CLIP_GRAD']['MAX_NORM'])
         else:
             grad_norm = 0.0

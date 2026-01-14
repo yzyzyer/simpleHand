@@ -1,2 +1,9 @@
 train_log/
 __pycache__/
+dexycb_processed/
+dataset/
+.gitignore
+eval_mesh
+epoch_200_*
+.vscode/
+FreiHAND.zip
