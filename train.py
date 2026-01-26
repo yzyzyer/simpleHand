@@ -33,7 +33,7 @@ def get_learning_rate(epoch, step, base_lr, minibatch_per_epoch, warmup_epoch, s
     if epoch < warmup_epoch:
         cur_lr = warmup_lr_schedule[step + epoch*minibatch_per_epoch]
     else:
-        if epoch < stop_epoch // 2:
+        if epoch < stop_epoch // 1.1:
             return base_lr
 
         return base_lr / 10
@@ -58,6 +58,8 @@ class Trainer:
         
         self.rank = self.args.rank
         self.local_rank = self.args.local_rank
+
+        self.best_loss = float('inf')
 
     def set_random_seed(self, seed):
         random.seed(seed)
@@ -180,10 +182,20 @@ class Trainer:
         self.save_ckpt()
 
     def train_in_iter(self):
+        total_epoch_loss = 0.0
+        valid_iter_count = 0
+        
         for self.iter in range(self.max_iter):
             batch_data = next(self.train_loader)
-            self.train_one_iter(batch_data)
+            loss_val = self.train_one_iter(batch_data)
+            if loss_val is not None:
+                total_epoch_loss += loss_val
+                valid_iter_count += 1
 
+            if valid_iter_count > 0:
+                self.current_epoch_loss = total_epoch_loss / valid_iter_count
+            else:
+                self.current_epoch_loss = float('inf')
 
 
     def stat_mem(self):
@@ -271,12 +283,14 @@ class Trainer:
             logger.info(result_str)
         dist.barrier()
 
+        return losses['total_loss'].item()
+
 
     def resume_train(self, model):
         self.start_epoch = 0
         if self.args.resume:
             logger.info("resume training")
-            ckpt_file = os.path.join(self.log_model_dir, "latest")
+            ckpt_file = os.path.join(self.log_model_dir, "best")
 
             if os.path.exists(ckpt_file):
                 loc = 'cuda:{}'.format(self.local_rank)
@@ -286,6 +300,8 @@ class Trainer:
                 self.grad_scaler.load_state_dict(checkpoint["scaler_state_dict"])
                 start_epoch = checkpoint["epoch"]       
 
+                self.best_loss = checkpoint.get("best_loss", float('inf'))
+                
                 self.start_epoch = start_epoch
                 logger.info(
                     "loaded checkpoint '{}' (epoch {})".format(
@@ -301,11 +317,17 @@ class Trainer:
             model = self.model
             model_to_save = model.module if hasattr(model, "module") else model
 
+            current_loss = self.current_epoch_loss
+            is_best = current_loss < self.best_loss
+            if is_best:
+                self.best_loss = current_loss
+            
             checkpoint = {
                 "epoch": self.epoch + 1,
                 "state_dict": model_to_save.state_dict(),
                 "optimizer_state_dict": self.optimizer.state_dict(),
                 "scaler_state_dict": self.grad_scaler.state_dict(),
+                "best_loss": self.best_loss,
             }
 
             if not os.path.exists(self.log_model_dir):
@@ -316,6 +338,13 @@ class Trainer:
             with open(latest_ckp_path, 'wb') as fobj:
                 torch.save(checkpoint, fobj)
 
+            if is_best:
+                best_ckp_path =os.path.join(
+                    self.log_model_dir, "best"
+                )
+                with open(best_ckp_path, 'wb') as fobj:
+                    torch.save(checkpoint, fobj)
+            
             if (self.epoch + 1) % self.dump_epoch_interval == 0:
                 ckp_path = os.path.join(self.log_model_dir, f"epoch_{self.epoch + 1}")
                 with open(ckp_path, 'wb') as fobj:

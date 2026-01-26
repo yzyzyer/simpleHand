@@ -37,11 +37,11 @@ test_subjects = _SUBJECTS[9:]
 
 subject_camera_map = {}
 
-print("🎲 为每个训练 Subject 随机分配相机:")
-for subj in train_subjects:
-    picked_serials = set(random.sample(_SERIALS, 2))
-    subject_camera_map[subj] = picked_serials
-    print(f"   - {subj}: 选定相机 {picked_serials}")
+# print("🎲 为每个训练 Subject 随机分配相机:")
+# for subj in train_subjects:
+#     picked_serials = set(random.sample(_SERIALS, 2))
+#     subject_camera_map[subj] = picked_serials
+#     print(f"   - {subj}: 选定相机 {picked_serials}")
 
 def check_uv_is_valid(img_path):
     json_path = img_path.with_suffix('.json')
@@ -71,9 +71,9 @@ for file_path in Path(root_dir).rglob('*'):
 
         if current_subj and current_serial:
             if current_subj in train_subjects:
-                cameras = subject_camera_map[current_subj]
-                if current_serial in cameras:
-                    train_list.append(rel_path)
+                # cameras = subject_camera_map[current_subj]
+                # if current_serial in cameras:
+                train_list.append(rel_path)
             
             elif current_subj in test_subjects:
                 eval_list.append(rel_path)

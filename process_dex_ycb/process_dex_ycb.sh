@@ -1,1 +1,0 @@
-python process_dex.py --dexycb_root ../../AGRoL-hand/dexycb --output_dir ./dexycb_processed

@@ -176,7 +176,7 @@ def infer_single_json(val_cfg, bmk, model, rot_angle=0):
     dataloader = DataLoader(dataset, sampler=sampler, batch_size=val_cfg["BATCH_SIZE"], num_workers=4, timeout=60)
         
     HAND_WORLD_LEN = 0.2
-    ROOT_INDEX = _CONFIG['DATA'].get('ROOT_INDEX', 9)
+    ROOT_INDEX = _CONFIG['DATA'].get('ROOT_INDEX', 0)
         
     pred_uv_list = []
     pred_joints_list = []
@@ -245,7 +245,7 @@ def main(epoch, tta=False, postfix=""):
 
     val_cfg = _CONFIG['VAL']
     
-    assert epoch.startswith('epoch'), "type epoch_15 for the 15th epoch"
+    #assert epoch.startswith('epoch'), "type epoch_15 for the 15th epoch"
     log_model_dir = get_log_model_dir(_CONFIG['NAME'])
     model_path = os.path.join(log_model_dir, epoch)
     # from IPython import embed 
@@ -303,8 +303,8 @@ def main(epoch, tta=False, postfix=""):
         root_pred = xyz_pred[ROOT_INDEX:ROOT_INDEX+1, :] # shape (1, 3)
 
         # 2. 将所有点减去根节点坐标 (利用广播机制)
-        xyz = xyz - root_gt
-        verts = verts - root_gt  # 顶点也相对于骨骼根节点对齐
+        # xyz = xyz - root_gt
+        # verts = verts - root_gt  # 顶点也相对于骨骼根节点对齐
         
         xyz_pred = xyz_pred - root_pred
         verts_pred = verts_pred - root_pred

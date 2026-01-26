@@ -42,9 +42,9 @@ _CONFIG = dict(
         # JSON_DIR='dataset/train.json',
         IMAGE_SHAPE=[480, 640, 3],
         DATASET_DIR='./dexycb_processed/',
-        JSON_DIR='./train.json',
+        JSON_DIR='./train_cleaned.json',
         NORMALIZE_3D_GT=False,
-        ROOT_INDEX=9,        
+        ROOT_INDEX=0,        
         AUG=dict(
             RandomChannelNoise=dict(noise_factor=0.4),
             RandomBrightnessContrastMap=dict(
@@ -72,12 +72,12 @@ _CONFIG = dict(
         ),
 				
         WEIGHT_DECAY=1e-2,
-        BASE_LR=5e-4,
+        BASE_LR=1e-5,
         WARMUP_EPOCH=5,
         DUMP_EPOCH_INTERVAL=5,
         DO_EVAL=False,
         EVAL_EPOCH_INTERVAL=5,
-        MAX_EPOCH=200,
+        MAX_EPOCH=1000,
         USE_CLEARML=True,
         CLIP_GRAD=dict(
            MAX_NORM=1,

@@ -9,10 +9,18 @@ from typing import List, Dict
 from torch.utils.data import Dataset
 from torch.utils.data import DataLoader
 from torch.utils.data import SequentialSampler
-
+import logging
 
 from kp_preprocess import get_2d3d_perspective_transform, get_points_bbox, get_points_center_scale
 
+logging.basicConfig(
+    filename='skipped samples 1.log',
+    filemode='a',
+    format='%(asctime)s - %(levelname)s - %(message)s',
+    level=logging.WARNING
+)
+
+logger = logging.getLogger(__name__)
 
 class HandMeshEvalDataset(Dataset):
     def __init__(self, json_path, img_size=(224, 224), scale_enlarge=1.2, rot_angle=0):
@@ -70,6 +78,7 @@ class HandMeshEvalDataset(Dataset):
 
             valid_points = [uv[i] for i in range(len(uv)) if coord_valid[i]==1]        
             if len(valid_points) <= 1:
+                logger.warning(f"skipping invalid sample: {image_path} (no valid keypoints)")
                 valid_points = uv
 
             points = np.array(valid_points)

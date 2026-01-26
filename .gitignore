@@ -7,3 +7,4 @@ eval_mesh
 epoch_200_*
 .vscode/
 FreiHAND.zip
+process_dex_ycb/

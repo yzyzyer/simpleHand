@@ -13,7 +13,16 @@ from transforms import GetRandomScaleRotation, MeshAffine, RandomHorizontalFlip,
             get_points_center_scale, RandomChannelNoise, BBoxCenterJitter, MeshPerspectiveTransform
 import matplotlib.pyplot as plt
 from mpl_toolkits.mplot3d import Axes3D
+import logging
 
+logging.basicConfig(
+    filename='skipped samples.log',
+    filemode='a',
+    format='%(asctime)s - %(levelname)s - %(message)s',
+    level=logging.WARNING
+)
+
+logger = logging.getLogger(__name__)
 
 DATA_CFG = _CONFIG["DATA"]
 IMAGE_SHAPE: List = DATA_CFG["IMAGE_SHAPE"][:2]
@@ -21,30 +30,26 @@ NORMALIZE_3D_GT = DATA_CFG['NORMALIZE_3D_GT']
 AUG_CFG: Dict = DATA_CFG["AUG"]
 ROOT_INDEX = DATA_CFG['ROOT_INDEX']
 
-def read_info(img_path):
-    info_path = img_path.replace('.jpg', '.json')
-    with open(info_path) as f:
-        info = json.load(f)
-    return info
-
+# with open(DATA_CFG['JSON_DIR']) as f:
+#     all_image_info = json.load(f)
+# all_info = []
+# for image_path in tqdm(all_image_info):
+#     info = read_info(image_path)
+#     info['image_path'] = image_path
+#     all_info.append(info)
 with open(DATA_CFG['JSON_DIR']) as f:
-    all_image_info = json.load(f)
-all_info = []
-for image_path in tqdm(all_image_info):
-    info = read_info(image_path)
-    info['image_path'] = image_path
-    all_info.append(info)
+    all_image_paths = json.load(f)
 
 class HandDataset(Dataset):
-    def __init__(self, all_info):
+    def __init__(self, image_paths):
         super().__init__()
 
         self.init_aug_funcs()
-        self.all_info = all_info
+        self.image_paths = image_paths
 
     def __len__(self):
-        return len(self.all_info)
-    
+        return len(self.image_paths)
+
     def init_aug_funcs(self):
         self.random_channel_noise = RandomChannelNoise(**AUG_CFG['RandomChannelNoise'])
         self.random_bright = A.RandomBrightnessContrast(**AUG_CFG["RandomBrightnessContrastMap"])            
@@ -60,9 +65,18 @@ class HandDataset(Dataset):
         img = cv2.imread(img_path)
         return img
     
+    def read_info(self, img_path):
+        info_path = img_path.replace('.jpg', '.json')
+        with open(info_path) as f:
+            info = json.load(f)
+        return info
+    
     def __getitem__(self, index):
-        data_info = self.all_info[index]
-        img = self.read_image(data_info['image_path'])
+        cur_image_path = self.image_paths[index]
+
+        data_info = self.read_info(cur_image_path)
+        #data_info['image_path'] = cur_image_path
+        img = self.read_image(cur_image_path)
         # keypoints2d = np.array(data_info['uv'], dtype=np.float32)
         keypoints3d = np.array(data_info['xyz'], dtype=np.float32)
         K = np.array(data_info['K'], dtype=np.float32)
@@ -88,15 +102,16 @@ class HandDataset(Dataset):
         if len(valid_points) == 0:
             # 无效样本: 返回None,在collate_fn中过滤
             # 或者跳过该样本,尝试下一个
-            print(f"[警告] 跳过无效样本: {data_info['image_path']} (无有效关键点)")
+            # print(f"[警告] 跳过无效样本: {data_info['image_path']} (无有效关键点)")
+            logger.warning(f"Skipping invalid sample: {cur_image_path} (no valid keypoints)")
             # 递归尝试下一个样本
-            return self.__getitem__((index + 1) % len(self.all_info))
-        else:
-            points = np.array(valid_points)
-            min_coord = points.min(axis=0)
-            max_coord = points.max(axis=0)
-            center = (max_coord + min_coord)/2
-            scale = max_coord - min_coord
+            return self.__getitem__((index + 1) % len(self.image_paths))
+        
+        points = np.array(valid_points)
+        min_coord = points.min(axis=0)
+        max_coord = points.max(axis=0)
+        center = (max_coord + min_coord)/2
+        scale = max_coord - min_coord
              
         results = {
             "img": img,
@@ -168,9 +183,9 @@ class HandDataset(Dataset):
         return data
 
 def build_train_loader(batch_size):
-	dataset = HandDataset(all_info)
+	dataset = HandDataset(all_image_paths)
 	sampler = RandomSampler(dataset, replacement=True)
-	dataloader = (DataLoader(dataset, batch_size=batch_size, sampler=sampler))
+	dataloader = (DataLoader(dataset, batch_size=batch_size, sampler=sampler, num_workers=4, pin_memory=True))
 	return iter(dataloader)
 
 # if __name__ == "__main__":
