@@ -14,6 +14,7 @@ from transforms import GetRandomScaleRotation, MeshAffine, RandomHorizontalFlip,
 import matplotlib.pyplot as plt
 from mpl_toolkits.mplot3d import Axes3D
 import logging
+from kp_preprocess import projectPoints, get_2d3d_perspective_transform, trans2d_perspective, get_points_bbox
 
 logging.basicConfig(
     filename='skipped samples.log',
@@ -72,19 +73,32 @@ class HandDataset(Dataset):
         return info
     
     def __getitem__(self, index):
+        scale_factor = np.random.uniform(1.2, 1.8)
+        rot_factor = np.random.uniform(0, 2)
         cur_image_path = self.image_paths[index]
 
         data_info = self.read_info(cur_image_path)
         #data_info['image_path'] = cur_image_path
         img = self.read_image(cur_image_path)
-        # keypoints2d = np.array(data_info['uv'], dtype=np.float32)
+        keypoints2d = np.array(data_info['uv'], dtype=np.float32)
         keypoints3d = np.array(data_info['xyz'], dtype=np.float32)
         K = np.array(data_info['K'], dtype=np.float32)
         
-        proj_points = (K @ keypoints3d.T).T
-        keypoints2d = proj_points[:, :2] / (proj_points[:, 2:] + 1e-7)
+        # proj_points = (K @ keypoints3d.T).T
+        # keypoints2d = proj_points[:, :2] / (proj_points[:, 2:] + 1e-7)
         
         vertices = np.array(data_info['vertices']).astype('float32')
+
+        bbox = get_points_bbox(keypoints2d) # [min_x, min_y, max_x, max_y]
+        center = ((bbox[0] + bbox[2])/2, (bbox[1] + bbox[3])/2)
+        scale = np.array([(bbox[2]-bbox[0])*scale_factor, (bbox[3]-bbox[1])*scale_factor], dtype=np.float32)
+        res = 224
+        rot = rot_factor * np.pi
+        new_K, M_2d, M_3d = get_2d3d_perspective_transform(K, center, scale, rot, res=res)
+        img = cv2.warpPerspective(img, M_2d, dsize=(res, res))
+        new_xyz = (M_3d @ keypoints3d.T).T 
+        new_vertices = (M_3d @ vertices.T).T
+        keypoints2d = trans2d_perspective(keypoints2d, M_2d)
 
         h, w = img.shape[:2]
         if img.ndim == 2:
@@ -107,35 +121,35 @@ class HandDataset(Dataset):
             # 递归尝试下一个样本
             return self.__getitem__((index + 1) % len(self.image_paths))
         
-        points = np.array(valid_points)
-        min_coord = points.min(axis=0)
-        max_coord = points.max(axis=0)
-        center = (max_coord + min_coord)/2
-        scale = max_coord - min_coord
+        # points = np.array(valid_points)
+        # min_coord = points.min(axis=0)
+        # max_coord = points.max(axis=0)
+        # center = (max_coord + min_coord)/2
+        # scale = max_coord - min_coord
              
         results = {
             "img": img,
             "keypoints2d": keypoints2d,
-            "keypoints3d": keypoints3d,
-            "vertices": vertices,
+            "keypoints3d": new_xyz,
+            "vertices": new_vertices,
             
             "center": center,
             "scale": scale,
-            "K": K,
+            "K": new_K,
         }
         
         # 1. Crop and Rot
         results = self.bbox_center_jitter(results)
         results = self.get_random_scale_rotation(results)
-        # results = self.mesh_affine(results)
-        # results = self.mesh_perspective_trans(results)
+        results = self.mesh_affine(results)
+        results = self.mesh_perspective_trans(results)
 
         # 2. 3D KP Root Relative
         root_point = results['keypoints3d'][self.root_index].copy()
         results['keypoints3d'] = results['keypoints3d'] - root_point[None, :]
         results['vertices'] = results['vertices'] - root_point[None, :]
         
-        hand_img_len = max(IMAGE_SHAPE[0], IMAGE_SHAPE[1])
+        hand_img_len = max(results['img'].shape[0], results['img'].shape[1])
         root_depth = root_point[2]
 
         hand_world_len = 0.2
@@ -150,8 +164,8 @@ class HandDataset(Dataset):
         results['img'] = self.random_bright(image=results['img'])['image']
 
         trans_uv = results["keypoints2d"]
-        trans_uv[:, 0] /= IMAGE_SHAPE[0]
-        trans_uv[:, 1] /= IMAGE_SHAPE[1]
+        trans_uv[:, 0] /= results['img'].shape[1]
+        trans_uv[:, 1] /= results['img'].shape[0]
 
         trans_coord_valid = (trans_uv > 0).astype("float32") * (trans_uv < 1).astype("float32") # Nx2x21x2
         trans_coord_valid = trans_coord_valid[:, 0] * trans_coord_valid[:, 1]

@@ -40,7 +40,7 @@ _CONFIG = dict(
         # IMAGE_SHAPE=[224, 224, 3],
         # DATASET_DIR='./dataset/training/rgb/',
         # JSON_DIR='dataset/train.json',
-        IMAGE_SHAPE=[480, 640, 3],
+        IMAGE_SHAPE=[224, 224, 3],
         DATASET_DIR='./dexycb_processed/',
         JSON_DIR='./train_cleaned.json',
         NORMALIZE_3D_GT=False,
@@ -66,18 +66,18 @@ _CONFIG = dict(
     ),
     TRAIN=dict(
         DATALOADER=dict(
-            MINIBATCH_SIZE_PER_DEVICE=16,
-            MINIBATCH_PER_EPOCH=256,
+            MINIBATCH_SIZE_PER_DEVICE=128,
+            MINIBATCH_PER_EPOCH=3500,
             NAME="train"
         ),
 				
         WEIGHT_DECAY=1e-2,
-        BASE_LR=1e-5,
+        BASE_LR=5e-5,
         WARMUP_EPOCH=5,
         DUMP_EPOCH_INTERVAL=5,
         DO_EVAL=False,
         EVAL_EPOCH_INTERVAL=5,
-        MAX_EPOCH=1000,
+        MAX_EPOCH=500,
         USE_CLEARML=True,
         CLIP_GRAD=dict(
            MAX_NORM=1,
@@ -96,7 +96,7 @@ _CONFIG = dict(
             scale_enlarge=1.25,
             ),
         # IMAGE_SHAPE=(224, 224),
-        IMAGE_SHAPE=(480, 640),
+        IMAGE_SHAPE=(224, 224),
         BATCH_SIZE=64,
         ROOT_INDEX=0,
     ),

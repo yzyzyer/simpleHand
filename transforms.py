@@ -396,7 +396,7 @@ class MeshAffine:
 
             img = cv2.warpAffine(
                 img,
-                trans, (int(self.image_size[1]), int(self.image_size[0])),#first width second height
+                trans, (int(self.image_size[0]), int(self.image_size[1])),
                 flags=cv2.INTER_LINEAR)
             results['img'] = img
 
@@ -570,8 +570,8 @@ class MeshPerspectiveTransform(object):
 
         img = results['img']
 
-        new_K, trans_matrix_2d, trans_matrix_3d = get_2d3d_perspective_transform(K, c, s, r, self.image_size)
-        warp_img = cv2.warpPerspective(img, trans_matrix_2d, (self.image_size[1], self.image_size[0]))#Width Height
+        new_K, trans_matrix_2d, trans_matrix_3d = get_2d3d_perspective_transform(K, c, s, r, self.image_size[0])
+        warp_img = cv2.warpPerspective(img, trans_matrix_2d, (self.image_size[0], self.image_size[1]))
 
         uv = results['keypoints2d']
         xyz = results['keypoints3d']

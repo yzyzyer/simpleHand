@@ -303,8 +303,8 @@ def main(epoch, tta=False, postfix=""):
         root_pred = xyz_pred[ROOT_INDEX:ROOT_INDEX+1, :] # shape (1, 3)
 
         # 2. 将所有点减去根节点坐标 (利用广播机制)
-        # xyz = xyz - root_gt
-        # verts = verts - root_gt  # 顶点也相对于骨骼根节点对齐
+        xyz = xyz - root_gt
+        verts = verts - root_gt  # 顶点也相对于骨骼根节点对齐
         
         xyz_pred = xyz_pred - root_pred
         verts_pred = verts_pred - root_pred

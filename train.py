@@ -33,11 +33,11 @@ def get_learning_rate(epoch, step, base_lr, minibatch_per_epoch, warmup_epoch, s
     if epoch < warmup_epoch:
         cur_lr = warmup_lr_schedule[step + epoch*minibatch_per_epoch]
     else:
-        if epoch < stop_epoch // 1.1:
-            return base_lr
+        # if epoch < stop_epoch // 1.1:
+        #     return base_lr
 
-        return base_lr / 10
-        
+        # return base_lr / 10
+        return base_lr
     return cur_lr
 
 class Trainer:
