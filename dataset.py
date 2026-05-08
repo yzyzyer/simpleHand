@@ -17,7 +17,7 @@ import logging
 from kp_preprocess import projectPoints, get_2d3d_perspective_transform, trans2d_perspective, get_points_bbox
 
 logging.basicConfig(
-    filename='skipped samples.log',
+    filename='skipped_samples.log',
     filemode='a',
     format='%(asctime)s - %(levelname)s - %(message)s',
     level=logging.WARNING
@@ -80,12 +80,12 @@ class HandDataset(Dataset):
         data_info = self.read_info(cur_image_path)
         #data_info['image_path'] = cur_image_path
         img = self.read_image(cur_image_path)
-        keypoints2d = np.array(data_info['uv'], dtype=np.float32)
+        # keypoints2d = np.array(data_info['uv'], dtype=np.float32)
         keypoints3d = np.array(data_info['xyz'], dtype=np.float32)
         K = np.array(data_info['K'], dtype=np.float32)
         
-        # proj_points = (K @ keypoints3d.T).T
-        # keypoints2d = proj_points[:, :2] / (proj_points[:, 2:] + 1e-7)
+        proj_points = (K @ keypoints3d.T).T
+        keypoints2d = proj_points[:, :2] / (proj_points[:, 2:] + 1e-7)
         
         vertices = np.array(data_info['vertices']).astype('float32')
 
@@ -96,17 +96,17 @@ class HandDataset(Dataset):
         rot = rot_factor * np.pi
         new_K, M_2d, M_3d = get_2d3d_perspective_transform(K, center, scale, rot, res=res)
         img = cv2.warpPerspective(img, M_2d, dsize=(res, res))
-        new_xyz = (M_3d @ keypoints3d.T).T 
+        new_xyz = (M_3d @ keypoints3d.T).T
         new_vertices = (M_3d @ vertices.T).T
         keypoints2d = trans2d_perspective(keypoints2d, M_2d)
 
         h, w = img.shape[:2]
         if img.ndim == 2:
             img = cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
-            
+
 
         uv_norm = keypoints2d.copy()
-        uv_norm[:, 0] /= w   
+        uv_norm[:, 0] /= w
         uv_norm[:, 1] /= h
 
         coord_valid = (uv_norm > 0).astype("float32") * (uv_norm < 1).astype("float32") # Nx2x21x2
@@ -114,18 +114,14 @@ class HandDataset(Dataset):
 
         valid_points = [keypoints2d[i] for i in range(len(keypoints2d)) if coord_valid[i]==1]
         if len(valid_points) == 0:
-            # 无效样本: 返回None,在collate_fn中过滤
-            # 或者跳过该样本,尝试下一个
-            # print(f"[警告] 跳过无效样本: {data_info['image_path']} (无有效关键点)")
-            logger.warning(f"Skipping invalid sample: {cur_image_path} (no valid keypoints)")
-            # 递归尝试下一个样本
+            logger.warning(f"{cur_image_path}")
             return self.__getitem__((index + 1) % len(self.image_paths))
         
-        # points = np.array(valid_points)
-        # min_coord = points.min(axis=0)
-        # max_coord = points.max(axis=0)
-        # center = (max_coord + min_coord)/2
-        # scale = max_coord - min_coord
+        points = np.array(valid_points)
+        min_coord = points.min(axis=0)
+        max_coord = points.max(axis=0)
+        center = (max_coord + min_coord)/2
+        scale = max_coord - min_coord
              
         results = {
             "img": img,
@@ -142,7 +138,7 @@ class HandDataset(Dataset):
         results = self.bbox_center_jitter(results)
         results = self.get_random_scale_rotation(results)
         results = self.mesh_affine(results)
-        results = self.mesh_perspective_trans(results)
+        #results = self.mesh_perspective_trans(results)
 
         # 2. 3D KP Root Relative
         root_point = results['keypoints3d'][self.root_index].copy()
@@ -158,7 +154,7 @@ class HandDataset(Dataset):
         camare_relative_k = np.sqrt(fx * fy * (hand_world_len**2) / (hand_img_len**2))
         gamma = root_depth / camare_relative_k
         # 3. Random Flip 
-        results = self.random_flip(results)
+        # results = self.random_flip(results)
         # 4. Image aug
         results = self.random_channel_noise(results)
         results['img'] = self.random_bright(image=results['img'])['image']
@@ -183,6 +179,14 @@ class HandDataset(Dataset):
             xyz_valid = 0
 
         img = results['img']
+
+        # # ------------------ 添加归一化 ------------------
+        # img = img.astype(np.float32) / 255.0        # 基本归一化到 [0,1]
+        # mean = np.array([0.485, 0.456, 0.406], dtype=np.float32)
+        # std  = np.array([0.229, 0.224, 0.225], dtype=np.float32)
+        # img = (img - mean) / std
+        # # ------------------------------------------------
+
         img = np.transpose(img, (2,0,1))
         data = {
             "img": img,
@@ -198,7 +202,7 @@ class HandDataset(Dataset):
 
 def build_train_loader(batch_size):
 	dataset = HandDataset(all_image_paths)
-	sampler = RandomSampler(dataset, replacement=True)
+	sampler = RandomSampler(dataset, replacement=False) #original: replacement=True
 	dataloader = (DataLoader(dataset, batch_size=batch_size, sampler=sampler, num_workers=4, pin_memory=True))
 	return iter(dataloader)
 
@@ -259,18 +263,51 @@ def visualize_sample(data,output_path):
     
     plt.savefig(output_path)
     plt.close()
+# if __name__ == "__main__":
+#     count = 0
+#     output_dir = "./visualizations"
+#     if not os.path.exists(output_dir):
+#         os.makedirs(output_dir)
+#     train_loader = build_train_loader(_CONFIG['TRAIN']['DATALOADER']['MINIBATCH_SIZE_PER_DEVICE'])
+#     for i, batch in enumerate(train_loader):
+#         for j in range(batch['img'].shape[0]):
+#             sample = {
+#                 'img': batch['img'][j].numpy(),
+#                 'uv': batch['uv'][j].numpy(),
+#                 'xyz': batch['xyz'][j].numpy(),
+#                 'vertices': batch['vertices'][j].numpy()
+#             }
+#             visualize_sample(sample, os.path.join(output_dir, f"sample_{i}_{j}.png"))
+
+def dry_run_dataset(batch_size=32, num_workers=8):
+    """
+    空跑一遍数据集，触发 __getitem__ 中的逻辑，
+    从而将所有无效/被跳过的样本记录到日志中。
+    """
+    print(f"Total images to process: {len(all_image_paths)}")
+    print("Starting dry-run... Please wait.")
+    
+    # 实例化数据集
+    dataset = HandDataset(all_image_paths)
+    
+    # 注意：这里千万不要用 RandomSampler，必须用 shuffle=False，
+    # 这样才能保证按顺序把 all_image_paths 里的每张图都严格检查一遍
+    dataloader = DataLoader(
+        dataset, 
+        batch_size=batch_size, 
+        shuffle=False,       # 顺序读取
+        num_workers=num_workers, 
+        pin_memory=True
+    )
+    
+    # 使用 tqdm 包装 dataloader 以显示进度
+    # 用 pass 直接丢弃拿到的数据，只为了触发 __getitem__ 里的 logger
+    for _ in tqdm(dataloader, desc="Dry-running Dataset"):
+        pass
+        
+    print("Dry-run completed! Please check 'skipped samples.log' for invalid samples.")
+
 if __name__ == "__main__":
-    count = 0
-    output_dir = "./visualizations"
-    if not os.path.exists(output_dir):
-        os.makedirs(output_dir)
-    train_loader = build_train_loader(_CONFIG['TRAIN']['DATALOADER']['MINIBATCH_SIZE_PER_DEVICE'])
-    for i, batch in enumerate(train_loader):
-        for j in range(batch['img'].shape[0]):
-            sample = {
-                'img': batch['img'][j].numpy(),
-                'uv': batch['uv'][j].numpy(),
-                'xyz': batch['xyz'][j].numpy(),
-                'vertices': batch['vertices'][j].numpy()
-            }
-            visualize_sample(sample, os.path.join(output_dir, f"sample_{i}_{j}.png"))
+    # 这里的 batch_size 可以设置得稍微大一点，因为不需要做模型前向传播，仅仅是数据处理
+    # num_workers 根据你的 CPU 核心数适当调大，可以加快空跑速度
+    dry_run_dataset(batch_size=64, num_workers=8)

@@ -5,9 +5,10 @@ _CONFIG = dict(
         NAME="HandNet",
         BACKBONE=dict(
             model_name="fastvit_ma36",
+            # pretrain="fastvit_ma36.pth.tar",
             pretrain=True,
             out_feature_channel=1216,
-            drop_path_rate=0.2,
+            drop_path_rate=0.2
         ),
         UV_HEAD=dict(
             in_features=1216, 
@@ -42,9 +43,9 @@ _CONFIG = dict(
         # JSON_DIR='dataset/train.json',
         IMAGE_SHAPE=[224, 224, 3],
         DATASET_DIR='./dexycb_processed/',
-        JSON_DIR='./train_cleaned.json',
+        JSON_DIR='./train.json',
         NORMALIZE_3D_GT=False,
-        ROOT_INDEX=0,        
+        ROOT_INDEX=9,        
         AUG=dict(
             RandomChannelNoise=dict(noise_factor=0.4),
             RandomBrightnessContrastMap=dict(
@@ -67,17 +68,17 @@ _CONFIG = dict(
     TRAIN=dict(
         DATALOADER=dict(
             MINIBATCH_SIZE_PER_DEVICE=128,
-            MINIBATCH_PER_EPOCH=3500,
+            MINIBATCH_PER_EPOCH=500,
             NAME="train"
         ),
 				
-        WEIGHT_DECAY=1e-2,
-        BASE_LR=5e-5,
-        WARMUP_EPOCH=5,
+        WEIGHT_DECAY=1e-5,
+        BASE_LR=1e-4,
+        WARMUP_EPOCH=1,
         DUMP_EPOCH_INTERVAL=5,
-        DO_EVAL=False,
+        DO_EVAL=True,
         EVAL_EPOCH_INTERVAL=5,
-        MAX_EPOCH=500,
+        MAX_EPOCH=200,
         USE_CLEARML=True,
         CLIP_GRAD=dict(
            MAX_NORM=1,
@@ -98,6 +99,6 @@ _CONFIG = dict(
         # IMAGE_SHAPE=(224, 224),
         IMAGE_SHAPE=(224, 224),
         BATCH_SIZE=64,
-        ROOT_INDEX=0,
+        ROOT_INDEX=9,
     ),
 )

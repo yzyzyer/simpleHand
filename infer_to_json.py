@@ -70,37 +70,27 @@ class EvalUtil:
     def get_measures(self, val_min, val_max, steps):
         """ Outputs the average mean and median error as well as the pck score. """
         thresholds = np.linspace(val_min, val_max, steps)
-        thresholds = np.array(thresholds)
         norm_factor = np.trapz(np.ones_like(thresholds), thresholds)
 
-        # init mean measures
         epe_mean_all = list()
         epe_median_all = list()
         auc_all = list()
         pck_curve_all = list()
 
-        # Create one plot for each part
         for part_id in range(self.num_kp):
-            # mean/median error
-            mean, median = self._get_epe(part_id)
-
-            if mean is None:
-                # there was no valid measurement for this keypoint
+            if len(self.data[part_id]) == 0:
                 continue
 
-            epe_mean_all.append(mean)
-            epe_median_all.append(median)
+            # convert once per keypoint instead of once per threshold
+            data = np.array(self.data[part_id])
 
-            # pck/auc
-            pck_curve = list()
-            for t in thresholds:
-                pck = self._get_pck(part_id, t)
-                pck_curve.append(pck)
+            epe_mean_all.append(np.mean(data))
+            epe_median_all.append(np.median(data))
 
-            pck_curve = np.array(pck_curve)
+            # vectorized: compare all thresholds at once  (N,) vs (T,) -> (N, T)
+            pck_curve = np.mean(data[:, None] <= thresholds[None, :], axis=0)
             pck_curve_all.append(pck_curve)
-            auc = np.trapz(pck_curve, thresholds)
-            auc /= norm_factor
+            auc = np.trapz(pck_curve, thresholds) / norm_factor
             auc_all.append(auc)
 
         epe_mean_all = np.mean(np.array(epe_mean_all))

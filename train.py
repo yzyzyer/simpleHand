@@ -25,18 +25,21 @@ import torch.multiprocessing
 torch.multiprocessing.set_sharing_strategy('file_system')
 
 
+from torch.utils.data import DataLoader, SequentialSampler
+from tqdm import tqdm
+from eval_datataset import HandMeshEvalDataset
+from infer_to_json import EvalUtil, calculate_fscore, align_w_scale
+
 def get_learning_rate(epoch, step, base_lr, minibatch_per_epoch, warmup_epoch, stop_epoch):
     final_lr = 0.0
-    warmup_iter = minibatch_per_epoch * warmup_epoch
+    warmup_iter = int(minibatch_per_epoch * warmup_epoch)
     warmup_lr_schedule = np.linspace(0, base_lr, warmup_iter)
     decay_iter = minibatch_per_epoch * (stop_epoch - warmup_epoch)
     if epoch < warmup_epoch:
         cur_lr = warmup_lr_schedule[step + epoch*minibatch_per_epoch]
     else:
-        # if epoch < stop_epoch // 1.1:
-        #     return base_lr
-
-        # return base_lr / 10
+        if epoch > stop_epoch // 1.2:
+            return base_lr / 10.0
         return base_lr
     return cur_lr
 
@@ -141,7 +144,7 @@ class Trainer:
 
         if self.rank == 0:
             logger.info("Training start...")
-            logger.info("\n{}".format(model))
+            # logger.info("\n{}".format(model))
 
 
     def train_in_epoch(self):
@@ -230,23 +233,23 @@ class Trainer:
         if self.cfg['TRAIN'].get("CLIP_GRAD", None) is not None:
             self.grad_scaler.unscale_(self.optimizer)
             
-            # 检查梯度是否有nan或inf
-            for name, param in self.model.named_parameters():
-                if param.grad is not None:
-                    if torch.isnan(param.grad).any() or torch.isinf(param.grad).any():
-                        has_nan_inf = True
-                        if self.rank == 0:
-                            logger.warning(f"检测到异常梯度! 参数: {name}, nan: {torch.isnan(param.grad).any()}, inf: {torch.isinf(param.grad).any()}")
-                        break
+            # # 检查梯度是否有nan或inf
+            # for name, param in self.model.named_parameters():
+            #     if param.grad is not None:
+            #         if torch.isnan(param.grad).any() or torch.isinf(param.grad).any():
+            #             has_nan_inf = True
+            #             if self.rank == 0:
+            #                 logger.warning(f"检测到异常梯度! 参数: {name}, nan: {torch.isnan(param.grad).any()}, inf: {torch.isinf(param.grad).any()}")
+            #             break
             
-            if has_nan_inf:
-                # 跳过这个batch,不更新参数
-                if self.rank == 0:
-                    logger.warning(f"epoch {self.epoch}, iter {self.iter}: 跳过异常batch")
-                self.optimizer.zero_grad()
-                # 必须调用update()来重置GradScaler的状态，否则下次unscale_会报错
-                self.grad_scaler.update()
-                return
+            # if has_nan_inf:
+            #     # 跳过这个batch,不更新参数
+            #     if self.rank == 0:
+            #         logger.warning(f"epoch {self.epoch}, iter {self.iter}: 跳过异常batch")
+            #     self.optimizer.zero_grad()
+            #     # 必须调用update()来重置GradScaler的状态，否则下次unscale_会报错
+            #     self.grad_scaler.update()
+            #     return
             
             grad_norm = torch.nn.utils.clip_grad_norm_(self.model.parameters(), self.cfg['TRAIN']['CLIP_GRAD']['MAX_NORM'])
         else:
@@ -290,7 +293,7 @@ class Trainer:
         self.start_epoch = 0
         if self.args.resume:
             logger.info("resume training")
-            ckpt_file = os.path.join(self.log_model_dir, "best")
+            ckpt_file = os.path.join(self.log_model_dir, "epoch_200")
 
             if os.path.exists(ckpt_file):
                 loc = 'cuda:{}'.format(self.local_rank)
@@ -310,8 +313,130 @@ class Trainer:
             )
         return model
 
-         
+    def validate(self):
+        # 仅在主进程进行验证
+        if self.rank != 0:
+            return None
+
+        logger.info(f"🚀 开始 Epoch {self.epoch} 的验证集评估...")
+        
+        val_cfg = self.cfg['VAL']
+        bmk = val_cfg['BMK']
+        
+        # 构建验证集 DataLoader
+        dataset = HandMeshEvalDataset(bmk["json_dir"], val_cfg["IMAGE_SHAPE"], bmk["scale_enlarge"], rot_angle=0)
+        sampler = SequentialSampler(dataset)
+        dataloader = DataLoader(dataset, sampler=sampler, batch_size=val_cfg["BATCH_SIZE"], num_workers=4, timeout=60)
+        
+        ROOT_INDEX = self.cfg['DATA'].get('ROOT_INDEX', 9)
+        
+        pred_uv_list, pred_joints_list, pred_vertices_list = [], [], []
+        gt_joints_list, gt_vertices_list = [], []
+
+        # 获取原始模型（去除 DDP 包装）
+        model = self.model.module if hasattr(self.model, "module") else self.model
+        model.eval() # 切换到评估模式
+
+        with torch.no_grad():
+            for batch_data in tqdm(dataloader, desc=f"Val Epoch {self.epoch}"):
+                for k in batch_data:
+                    batch_data[k] = batch_data[k].cuda(self.local_rank).float()
+                
+                image = batch_data['img']
+                K = batch_data['K']
+                trans_matrix_2d = batch_data['trans_matrix_2d']
+                trans_matrix_3d = batch_data['trans_matrix_3d']
+                
+                trans_matrix_2d_inv = torch.linalg.inv(trans_matrix_2d)        
+                trans_matrix_3d_inv = torch.linalg.inv(trans_matrix_3d)
+                
+                # 模型推理
+                res = model(image)
+                joints = res["joints"].reshape(-1, 21, 3)
+                uv = res["uv"].reshape(-1, 21, 2) * val_cfg['IMAGE_SHAPE'][0]
+                vertices = res['vertices'].reshape(-1, 778, 3)
+                
+                # 对齐与坐标系转换
+                joints_root = joints[:, ROOT_INDEX][:, None, :]
+                joints = joints - joints_root
+                vertices = vertices - joints_root
+                        
+                joints = (trans_matrix_3d_inv @ torch.transpose(joints, 1, 2)).transpose(1, 2) 
+                vertices = (trans_matrix_3d_inv @ torch.transpose(vertices, 1, 2)).transpose(1, 2) 
+                
+                b, j = uv.shape[:2]
+                pad = torch.ones((b, j, 1)).to(uv.device)
+                uv = torch.concat([uv, pad], dim=2)        
+                uv = (trans_matrix_2d_inv @ torch.transpose(uv, 1, 2)).transpose(1, 2)
+                uv = uv[:, :, :2] / (uv[:, :, 2:] + 1e-7)
+
+                pred_uv_list += uv.cpu().numpy().tolist()
+                pred_joints_list += joints.cpu().numpy().tolist()
+                pred_vertices_list += vertices.cpu().numpy().tolist()
+                gt_joints_list += batch_data['xyz'].cpu().numpy().tolist()
+                gt_vertices_list += batch_data['vertices'].cpu().numpy().tolist()
+
+        # ==================== 指标计算 ====================
+        eval_xyz, eval_xyz_aligned = EvalUtil(), EvalUtil()
+        eval_mesh_err, eval_mesh_err_aligned = EvalUtil(num_kp=778), EvalUtil(num_kp=778)
+        
+        shape_is_mano = None
+        
+        for idx in range(len(gt_joints_list)):
+            xyz = np.array(gt_joints_list[idx])
+            verts = np.array(gt_vertices_list[idx])
+            xyz_pred = np.array(pred_joints_list[idx])
+            verts_pred = np.array(pred_vertices_list[idx])
+
+            if not np.isfinite(xyz).all() or not np.isfinite(xyz_pred).all():
+                continue
+
+            # Not aligned errors
+            eval_xyz.feed(xyz, np.ones_like(xyz[:, 0]), xyz_pred)
+
+            if shape_is_mano is None:
+                shape_is_mano = (verts_pred.shape[0] == verts.shape[0])
+
+            if shape_is_mano:
+                eval_mesh_err.feed(verts, np.ones_like(verts[:, 0]), verts_pred)
+
+            # Align predictions
+            xyz_pred_aligned = align_w_scale(xyz, xyz_pred)
+            if shape_is_mano:
+                verts_pred_aligned = align_w_scale(verts, verts_pred)
+            
+            # Aligned errors
+            eval_xyz_aligned.feed(xyz, np.ones_like(xyz[:, 0]), xyz_pred_aligned)
+            if shape_is_mano:
+                eval_mesh_err_aligned.feed(verts, np.ones_like(verts[:, 0]), verts_pred_aligned)
+
+        # 提取聚合指标
+        xyz_mean3d, _, xyz_auc3d, _, _ = eval_xyz.get_measures(0.0, 0.05, 100)
+        xyz_al_mean3d, _, xyz_al_auc3d, _, _ = eval_xyz_aligned.get_measures(0.0, 0.05, 100)
+        
+        log_str = f"Epoch {self.epoch} Val 结果:\n"
+        log_str += f"[3D KP] AUC: {xyz_auc3d:.3f}, Mean: {xyz_mean3d * 100.0:.2f} cm\n"
+        log_str += f"[3D KP ALIGNED] AUC: {xyz_al_auc3d:.3f}, Mean: {xyz_al_mean3d * 100.0:.2f} cm\n"
+        
+        if shape_is_mano:
+            mesh_mean3d, _, mesh_auc3d, _, _ = eval_mesh_err.get_measures(0.0, 0.05, 100)
+            mesh_al_mean3d, _, mesh_al_auc3d, _, _ = eval_mesh_err_aligned.get_measures(0.0, 0.05, 100)
+            log_str += f"[MESH] AUC: {mesh_auc3d:.3f}, Mean: {mesh_mean3d * 100.0:.2f} cm\n"
+            log_str += f"[MESH ALIGNED] AUC: {mesh_al_auc3d:.3f}, Mean: {mesh_al_mean3d * 100.0:.2f} cm"
+
+        logger.info(log_str)
+
+        # 写入 TensorBoard
+        self.writer.add_scalar("Val/3D_KP_Mean_cm", xyz_al_mean3d * 100.0, self.epoch)
+        self.writer.add_scalar("Val/Mesh_Mean_cm", mesh_al_mean3d * 100.0, self.epoch)
+
+        # 恢复训练模式
+        self.model.train()
+        
+        # 返回核心指标，用于判断是否保存最优模型（数值越小越好）
+        return xyz_mean3d     
     def save_ckpt(self):
+        #val_metric = self.validate()
         if self.rank == 0:
             logger.info("Dump model begin...")
             model = self.model

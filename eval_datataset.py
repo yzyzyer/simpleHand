@@ -14,7 +14,7 @@ import logging
 from kp_preprocess import get_2d3d_perspective_transform, get_points_bbox, get_points_center_scale
 
 logging.basicConfig(
-    filename='skipped samples 1.log',
+    filename='skipped_samples_1.log',
     filemode='a',
     format='%(asctime)s - %(levelname)s - %(message)s',
     level=logging.WARNING

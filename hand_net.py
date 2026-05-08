@@ -28,6 +28,7 @@ class HandNet(nn.Module):
             self.backbone = hiera.__dict__[backbone_cfg['model_name']](pretrained=True, checkpoint="mae_in1k",  drop_path_rate=backbone_cfg['drop_path_rate'])
             self.is_hiera = True
         else:
+            print(f'[HandNet] 使用 backbone: {backbone_cfg["model_name"]}, pretrained={pretrained}')
             self.backbone = timm.create_model(backbone_cfg['model_name'], pretrained=pretrained, drop_path_rate=backbone_cfg['drop_path_rate'])
             self.is_hiera = False
             
@@ -66,7 +67,7 @@ class HandNet(nn.Module):
         else:
             features = self.backbone.forward_features(image)
         
-        global_feature = self.avg_pool(features).mean([-2, -1])
+        global_feature = self.avg_pool(features).squeeze(-1).squeeze(-1)
         uv = self.keypoints_2d_head(global_feature)     
         # depth = self.depth_head(global_feature)
         
@@ -98,7 +99,14 @@ class HandNet(nn.Module):
                 "hand_valid": [B, 1],
             }     
         """
-        image = image / 255 - 0.5
+        # ImageNet normalisation — matches FastViT/timm pretrained weights.
+        # Previous: image / 255 - 0.5  (range [-0.5, +0.5], wrong for pretrained backbone)
+        mean = torch.tensor([0.485, 0.456, 0.406], dtype=torch.float32,
+                             device=image.device).view(1, 3, 1, 1)
+        std  = torch.tensor([0.229, 0.224, 0.225], dtype=torch.float32,
+                             device=image.device).view(1, 3, 1, 1)
+        image = (image / 255.0 - mean) / std
+        # image = image / 255.0 - 0.5
         output_dict = self.infer(image)
         if self.training:
             assert target is not None
@@ -171,6 +179,54 @@ class HandNet(nn.Module):
         return loss_dict
 
 
+# import matplotlib.pyplot as plt
+# import cv2
+# from PIL import Image
+# import os
+
+# def save_backbone_features(net, input_img_tensor, save_path="feature_vis.png"):
+#     """
+#     将特征可视化结果保存为图片文件
+#     """
+#     net.eval()
+#     with torch.no_grad():
+#         _ = net(input_img_tensor)
+    
+#     # 1. 获取捕获的特征 [1, 1216, 7, 7]
+#     if not hasattr(net, 'last_captured_features'):
+#         print("错误：未找到捕获的特征，请确保已修改 infer() 方法")
+#         return
+    
+#     feat = net.last_captured_features
+    
+#     # 2. 还原输入图像 (反归一化)
+#     img_show = input_img_tensor[0].permute(1, 2, 0).cpu().numpy()
+#     img_show = (img_show + 0.5) * 255
+#     img_show = np.clip(img_show, 0, 255).astype(np.uint8)
+    
+#     # 3. 处理特征图
+#     heatmap = torch.mean(feat[0], dim=0).cpu().numpy()
+#     heatmap = (heatmap - heatmap.min()) / (heatmap.max() - heatmap.min() + 1e-8)
+    
+#     # 4. 放大并生成伪彩色图
+#     heatmap_resized = cv2.resize(heatmap, (224, 224), interpolation=cv2.INTER_CUBIC)
+#     heatmap_color = cv2.applyColorMap(np.uint8(255 * heatmap_resized), cv2.COLORMAP_JET)
+#     heatmap_color = cv2.cvtColor(heatmap_color, cv2.COLOR_BGR2RGB)
+    
+#     # 5. 融合叠加
+#     overlay = cv2.addWeighted(img_show, 0.6, heatmap_color, 0.4, 0)
+    
+#     # 6. 绘图并保存
+#     plt.figure(figsize=(6,6))
+    
+#     plt.imshow(heatmap_resized, cmap='jet')
+#     plt.axis('off')
+    
+#     # 保存文件
+#     plt.savefig(save_path, bbox_inches='tight', dpi=150)
+#     plt.close() # 释放内存
+#     print(f"可视化结果已保存至: {os.path.abspath(save_path)}")
+
 if __name__ == "__main__":
     import pickle
     import numpy as np
@@ -179,11 +235,11 @@ if __name__ == "__main__":
 
 
 
-    print('test forward')
-    x = np.random.uniform(0, 255, (1, 3, 224, 224)).astype(np.float32)
-    x = Tensor(x)
+    # print('test forward')
+    # x = np.random.uniform(0, 255, (1, 3, 224, 224)).astype(np.float32)
+    # x = Tensor(x)
 
-    print(x.shape)
+    # print(x.shape)
 
     # model = timm.create_model("convnext_tiny", pretrained=True)
     # print(model)
@@ -192,24 +248,35 @@ if __name__ == "__main__":
     # print(out.shape)
 
     net = HandNet(_CONFIG)
-    print(net)
+    net.eval()
 
-    print("get losses")
+    img_dir = "../AGRoL-hand/dexycb/20200709-subject-01/20200709_141754/839512060362/color_000012.jpg"
+    img = cv2.imread(img_dir)
+    img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+    img = cv2.resize(img, (224, 224))
+    img_tensor = torch.from_numpy(img).permute(2, 0, 1)
+    img_tensor = img_tensor.unsqueeze(0)
+    save_dir = "./vis0302"
+    if not os.path.exists(save_dir):
+        os.makedirs(save_dir)
+    save_path = os.path.join(save_dir, "3.png")
+    save_backbone_features(net, img_tensor, save_path)
+    # print(net)
+
+    # print("get losses")
 
 
-    path = 'batch_data.pkl'
-    with open(path, 'rb') as f:
-        batch_data = pickle.load(f)
-        for k in batch_data:
-            batch_data[k] = Tensor(batch_data[k]).float()
-            print(k, batch_data[k].shape, batch_data[k].max(), batch_data[k].min())
+    # path = 'batch_data.pkl'
+    # with open(path, 'rb') as f:
+    #     batch_data = pickle.load(f)
+    #     for k in batch_data:
+    #         batch_data[k] = Tensor(batch_data[k]).float()
+    #         print(k, batch_data[k].shape, batch_data[k].max(), batch_data[k].min())
 
-    losses_dict = net(batch_data['img'],batch_data)
-    for key in losses_dict:
-        print(key, losses_dict[key].item())
+    # losses_dict = net(batch_data['img'],batch_data)
+    # for key in losses_dict:
+    #     print(key, losses_dict[key].item())
 
 
     # loss = losses_dict['total_loss']
     # loss.backward()
-
-

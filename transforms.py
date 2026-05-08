@@ -372,12 +372,8 @@ class MeshAffine:
     """
 
     def __init__(self, img_res):
-        # self.img_res = img_res
-        # self.image_size = np.array([img_res, img_res])
-        if isinstance(img_res, (list, tuple, np.ndarray)):
-            self.image_size = np.array(img_res)
-        else:
-            self.image_size = np.array([img_res, img_res])
+        self.img_res = img_res
+        self.image_size = np.array([img_res, img_res])
 
     def __call__(self, results):
         c = results['center']
@@ -553,13 +549,9 @@ def trans2d_perspective(uv, M):
 
 class MeshPerspectiveTransform(object):
 
-    def __init__(self, img_res):#img_res should be (H,W)
-        # self.img_res = img_res
-        # self.image_size = np.array([img_res, img_res])
-        if isinstance(img_res, (list, tuple, np.ndarray)):
-            self.image_size = np.array(img_res)
-        else:
-            self.image_size = np.array([img_res, img_res])
+    def __init__(self, img_res):
+        self.img_res = img_res
+        self.image_size = np.array([img_res, img_res])
 
 
     def __call__(self, results):
